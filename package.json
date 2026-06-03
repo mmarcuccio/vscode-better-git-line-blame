@@ -114,6 +114,21 @@
                     "default": false,
                     "description": "Run the \"Reblame File\" command automatically on save. The extension already adapts the blame to local edits, and reblames on git branch changes, so this is not necessary. However, reblaming more often ensures that \"Uncommitted changes\" is only shown on lines with a diff, not on changes that you later undid."
                 },
+                "betterGitLineBlame.hostType": {
+                    "type": "string",
+                    "enum": [
+                        "auto",
+                        "github",
+                        "gitlab"
+                    ],
+                    "default": "auto",
+                    "markdownEnumDescriptions": [
+                        "Detect the host from the remote URL. Recognizes github.com/gitlab.com and self-hosted/Enterprise instances whose hostname contains `github`/`gitlab`.",
+                        "Treat the remote as GitHub (or GitHub Enterprise). Use this for custom domains that auto-detection can't identify.",
+                        "Treat the remote as GitLab (or self-hosted GitLab). Use this for custom domains that auto-detection can't identify."
+                    ],
+                    "markdownDescription": "How to determine the source control host used to build issue/PR links in hover messages. Use `github`/`gitlab` to override auto-detection for self-hosted instances on a custom domain (e.g. `git.example.com`)."
+                },
                 "betterGitLineBlame.maxSummaryLength": {
                     "type": "number",
                     "default": 50,

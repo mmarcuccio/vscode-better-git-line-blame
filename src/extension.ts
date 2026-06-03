@@ -51,7 +51,8 @@ interface CommitMessage {
 
 interface Host {
   kind: "github" | "gitlab";
-  path: string;
+  origin: string; // web origin, e.g. "https://github.com" or "https://github.example.com:8443"
+  path: string; // "owner/repo", possibly with GitLab subgroups
 }
 
 export async function activate(context: vscode.ExtensionContext) {
@@ -196,6 +197,15 @@ function onDidChangeConfiguration(event: vscode.ConfigurationChangeEvent) {
     deleteResource("showInlineAnnotations");
     getDecorationType(getConfig());
   }
+  if (event.affectsConfiguration("betterGitLineBlame.hostType")) {
+    for (const repo of cache.values()) {
+      repo.host = computeHost(repo.gitRepo);
+      // Drop cached markdown so messages re-render with links for the new host.
+      for (const commit of repo.commits.values()) commit.message = undefined;
+    }
+    lastDecorationUpdate.clear();
+    updateEditor(vscode.window.activeTextEditor);
+  }
 }
 
 function addRepository(gitRepo: git.Repository): Repository {
@@ -210,6 +220,13 @@ function addRepository(gitRepo: git.Repository): Repository {
     commits: new Map(),
   };
   cache.set(path, repo);
+  repo.host = computeHost(gitRepo);
+  log.appendLine(`host for repo is ${JSON.stringify(repo.host)}`);
+  gitStdout(gitRepo, ["config", "user.email"]).then((output) => repo.email = output.trim());
+  return repo;
+}
+
+function computeHost(gitRepo: git.Repository): Host | undefined {
   const candidates = new Map<string, Host>();
   for (const remote of gitRepo.state.remotes) {
     for (const url of [remote.fetchUrl, remote.pushUrl]) {
@@ -219,18 +236,64 @@ function addRepository(gitRepo: git.Repository): Repository {
     }
   }
   // Prefer upstream since that's where issues will probably be.
-  repo.host = candidates.get("upstream") ?? candidates.get("origin") ?? candidates.values().next().value;
-  log.appendLine(`host for repo is ${JSON.stringify(repo.host)}`);
-  gitStdout(gitRepo, ["config", "user.email"]).then((output) => repo.email = output.trim());
-  return repo;
+  return candidates.get("upstream") ?? candidates.get("origin") ?? candidates.values().next().value;
 }
 
 function parseHostFromUrl(url: string): Host | undefined {
+  const remote = parseRemoteUrl(url.trim());
+  if (!remote) return;
+  const kind = detectHostKind(remote.hostname);
+  if (!kind) return;
+  return { kind, origin: remote.origin, path: remote.path };
+}
+
+// Parses the forms a git remote URL can take (https/http, ssh://, and
+// scp-like "git@host:path") into the web origin and "owner/repo" path. This
+// keeps issue/PR autolinking working for self-hosted and Enterprise instances,
+// not just github.com/gitlab.com.
+function parseRemoteUrl(url: string): { hostname: string, origin: string, path: string } | undefined {
+  let scheme = "https";
+  let isWeb = false; // true for http(s) URLs, whose port is also the web port
+  let authorityAndPath;
   let match;
-  if ((match = url.match(/^https:\/\/github\.com\/(.+?\/.+?)(\.git)?$/))) return { kind: "github", path: match[1] };
-  if ((match = url.match(/^git@github\.com:(.+?\/.+?)(\.git)?$/))) return { kind: "github", path: match[1] };
-  if ((match = url.match(/^https:\/\/gitlab\.com\/(.+?\/.+?)(\.git)?$/))) return { kind: "gitlab", path: match[1] };
-  if ((match = url.match(/^git@gitlab\.com:(.+?\/.+?)(\.git)?$/))) return { kind: "gitlab", path: match[1] };
+  if ((match = url.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/))) {
+    // scheme://[user@]host[:port]/path
+    const proto = match[1].toLowerCase();
+    if (proto === "http" || proto === "https") { scheme = proto; isWeb = true; }
+    authorityAndPath = match[2];
+  } else if ((match = url.match(/^(?:[^@/]+@)?([^/]+?):(.+)$/))) {
+    // scp-like: [user@]host:path
+    authorityAndPath = `${match[1]}/${match[2]}`;
+  } else {
+    return;
+  }
+  authorityAndPath = authorityAndPath.replace(/^[^@/]+@/, ""); // strip leading "user@"
+  const slash = authorityAndPath.indexOf("/");
+  if (slash === -1) return;
+  const hostPort = authorityAndPath.slice(0, slash);
+  let path = authorityAndPath.slice(slash + 1);
+  let hostname = hostPort;
+  let portSuffix = "";
+  const portMatch = hostPort.match(/^(.+):(\d+)$/);
+  if (portMatch) {
+    hostname = portMatch[1];
+    // Only an http(s) URL carries a meaningful web port; an ssh port does not.
+    if (isWeb) portSuffix = `:${portMatch[2]}`;
+  }
+  path = path.replace(/\.git$/, "").replace(/^\/+|\/+$/g, "");
+  if (!hostname || !path) return;
+  return { hostname, origin: `${scheme}://${hostname}${portSuffix}`, path };
+}
+
+function detectHostKind(hostname: string): Host["kind"] | undefined {
+  const override = getConfig().get<string>("hostType");
+  if (override === "github" || override === "gitlab") return override;
+  const h = hostname.toLowerCase();
+  // Recognizes github.com/gitlab.com as well as Enterprise/self-hosted instances
+  // whose hostname contains "github"/"gitlab" (e.g. github.example.com). For
+  // other custom domains, set betterGitLineBlame.hostType.
+  if (h.includes("gitlab")) return "gitlab";
+  if (h.includes("github")) return "github";
 }
 
 function removeRepository(gitRepo: git.Repository) { cache.delete(gitRepo.rootUri.fsPath); }
@@ -641,15 +704,16 @@ function markdownifyCommitMessage(raw: string, host: Host | undefined) {
 function autolinkIssuesAndPrs(text: string, host: Host | undefined) {
   switch (host?.kind) {
     case "github":
-      // GitHub issues and PRs both use the hash sign (#).
-      // Just linking to /issues is fine because it will redirect if it's a PR.
-      text = text.replace(/\b([\w.-]+\/[\w.-]+)#(\d+)\b/g, `[$1#$2](https://github.com/$1/issues/$2)`);
-      text = text.replace(/(\B#|\bGH-)(\d+)\b/g, `[$1$2](https://github.com/${host.path}/issues/$2)`);
+      // GitHub issues and PRs both use the hash sign (#). Squash-merge commit
+      // summaries end with the PR number, e.g. "Fix thing (#123)". Just linking
+      // to /issues is fine because it will redirect if it's a PR.
+      text = text.replace(/\b([\w.-]+\/[\w.-]+)#(\d+)\b/g, `[$1#$2](${host.origin}/$1/issues/$2)`);
+      text = text.replace(/(\B#|\bGH-)(\d+)\b/g, `[$1$2](${host.origin}/${host.path}/issues/$2)`);
       break;
     case "gitlab":
-      text = text.replace(/\b([\w.-]+\/[\w.-]+)#(\d+)\b/g, `[$1#$2](https://gitlab.com/$1/-/issues/$2)`);
-      text = text.replace(/(\B#|\bGL-)(\d+)\b/g, `[$1$2](https://gitlab.com/${host.path}/-/issues/$2)`);
-      text = text.replace(/\B!(\d+)\b/g, `[!$1](https://gitlab.com/${host.path}/-/merge_requests/$1)`);
+      text = text.replace(/\b([\w.-]+\/[\w.-]+)#(\d+)\b/g, `[$1#$2](${host.origin}/$1/-/issues/$2)`);
+      text = text.replace(/(\B#|\bGL-)(\d+)\b/g, `[$1$2](${host.origin}/${host.path}/-/issues/$2)`);
+      text = text.replace(/\B!(\d+)\b/g, `[!$1](${host.origin}/${host.path}/-/merge_requests/$1)`);
       break;
   }
   return text;

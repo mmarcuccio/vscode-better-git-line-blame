@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Autolink issues and PRs on self-hosted and Enterprise GitHub/GitLab instances, not just github.com/gitlab.com. Remote URLs in `ssh://`, scp-like (`git@host:path`), and ported forms are now recognized, and GitLab subgroups are supported.
+- Add configuration `betterGitLineBlame.hostType` ("auto" by default) to override host detection for self-hosted instances on a custom domain.
+
 ## 0.2.15
 
 - Fix "Show diff" behavior when the file was added by that commit ([#23](https://github.com/mk12/vscode-better-git-line-blame/pull/23) by [sealye09](https://github.com/sealye09)).

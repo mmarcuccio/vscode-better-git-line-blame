@@ -14,7 +14,7 @@ Get [Better Git Line Blame](https://marketplace.visualstudio.com/items?itemName=
 - Optionally shows blame information in the status bar.
 - Caches blame data so annotations are instantaneous.
 - On hover, shows the commit author, date, message, and SHA.
-- Autolinks to issues and PRs on GitHub and GitLab.
+- Autolinks to issues and PRs on GitHub and GitLab, including self-hosted and Enterprise instances.
 - Includes a "Show diff" link using VS Code's built-in diff viewer.
 - Supports multiple git repositories in the same workspace.
 - Uses `git blame --incremental` to provide blame quickly and incrementally.
@@ -60,6 +60,8 @@ Get [Better Git Line Blame](https://marketplace.visualstudio.com/items?itemName=
     - Run the "Reblame File" command automatically on save.
 - **betterGitLineBlame.maxSummaryLength** (default: 50)
     - Maximum length of commit message summaries in line annotations. Summaries longer than this will be truncated with an ellipsis. Set to 0 for no limit.
+- **betterGitLineBlame.hostType** (default: "auto")
+    - How to determine the source control host used to build issue/PR links in hover messages. The default `"auto"` detects github.com/gitlab.com as well as self-hosted/Enterprise instances whose hostname contains `github`/`gitlab`. Set it to `"github"` or `"gitlab"` to override detection for a self-hosted instance on a custom domain (e.g. `git.example.com`).
 - **workbench.colorCustomizations** > **betterGitLineBlame.foregroundColor**
     - Foreground color of the inline blame annotations.
 
